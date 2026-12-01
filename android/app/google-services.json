@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "334253151991",
+    "project_id": "reddrop-40c9d",
+    "storage_bucket": "reddrop-40c9d.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:334253151991:android:df8c8f2ea7fee33b39a5f2",
+        "android_client_info": {
+          "package_name": "com.course464.reddrop.reddrop"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDf9DI8u7syDISiXFSmG4bR05cAN1uLoCI"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

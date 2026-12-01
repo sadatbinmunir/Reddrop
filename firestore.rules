@@ -1,0 +1,93 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function userDoc() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function isBloodBankUser() {
+      return isSignedIn() && userDoc().data.role == 'bloodBank';
+    }
+
+    function ownsHospital(hospitalId) {
+      return isBloodBankUser() && userDoc().data.managedHospitalId == hospitalId;
+    }
+
+    // Users & Donor profiles
+    match /users/{userId} {
+      // Any authenticated RedDrop user can view public donor markers; owners can read their full doc
+      allow read: if isSignedIn();
+      // Only the user themselves may create/update their profile document
+      allow create, update: if isOwner(userId);
+      allow delete: if isOwner(userId);
+
+      // Private/verified donation records inside each user's subcollection
+      match /donations/{recordId} {
+        allow read: if isOwner(userId) || isBloodBankUser();
+        // Either the user logs their own donation or a registered blood bank records a QR-verified check-in
+        allow create: if isOwner(userId) || isBloodBankUser();
+        allow update, delete: if isOwner(userId);
+      }
+    }
+
+    // Hospitals & Blood Banks
+    match /hospitals/{hospitalId} {
+      allow read: if isSignedIn();
+      // Blood banks cannot self-verify: isVerified must be false on creation and unchanged on client updates.
+      // Matches `bank_<uid>` doc ID created on Blood Bank signup (or pre-registered Blood Bank user).
+      allow create: if isSignedIn()
+        && (hospitalId == ('bank_' + request.auth.uid) || isBloodBankUser())
+        && request.resource.data.isVerified == false;
+      allow update: if ownsHospital(hospitalId)
+        && request.resource.data.isVerified == resource.data.isVerified;
+      allow delete: if false;
+    }
+
+    // Emergency Blood Requests & Pledges
+    match /blood_requests/{requestId} {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn();
+      allow update: if isSignedIn();
+      allow delete: if isSignedIn() && resource.data.requesterId == request.auth.uid;
+    }
+
+    // Appointments
+    match /appointments/{appointmentId} {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn();
+      allow update: if isSignedIn();
+      allow delete: if isSignedIn();
+    }
+
+    // Community Blood Drives
+    match /blood_drives/{driveId} {
+      allow read: if isSignedIn();
+      allow create, update: if isSignedIn();
+      allow delete: if isBloodBankUser();
+    }
+
+    // In-App Emergency Chats
+    match /chats/{threadId} {
+      allow read: if isSignedIn()
+        && request.auth.uid in resource.data.participantIds;
+      allow create: if isSignedIn()
+        && request.auth.uid in request.resource.data.participantIds;
+      allow update: if isSignedIn()
+        && request.auth.uid in resource.data.participantIds;
+
+      match /messages/{messageId} {
+        allow read, create: if isSignedIn()
+          && request.auth.uid in get(/databases/$(database)/documents/chats/$(threadId)).data.participantIds;
+      }
+    }
+  }
+}
