@@ -56,6 +56,123 @@ class HomeScreen extends StatelessWidget {
                 _buildHeader(context, appState),
                 const SizedBox(height: 14),
 
+                if (appState.isEmergencyGuestMode) ...[
+                  Container(
+                    margin: const EdgeInsets.only(bottom: 14),
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                    decoration: BoxDecoration(
+                      color: Colors.red.shade50,
+                      borderRadius: BorderRadius.circular(16),
+                      border: Border.all(color: Colors.red.shade200),
+                    ),
+                    child: Row(
+                      children: [
+                        const Icon(Icons.emergency_outlined, color: AppTheme.codeRedEmergency, size: 22),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            AppStrings.tr(
+                              appState.isBangla,
+                              'One-Time Emergency Mode — Post Code Red or check hospital stock without signup.',
+                              'এককালীন জরুরি মোড — নিবন্ধন ছাড়াই Code Red ও হাসপাতাল স্টক দেখুন।',
+                            ),
+                            style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: Colors.red.shade900),
+                          ),
+                        ),
+                        TextButton(
+                          onPressed: () async {
+                            await appState.signOut();
+                            if (!context.mounted) return;
+                            Navigator.of(context).pushReplacement(
+                              MaterialPageRoute(builder: (_) => const AuthScreen()),
+                            );
+                          },
+                          child: Text(AppStrings.tr(appState.isBangla, 'Exit', 'বের হন')),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+
+                if (appState.pendingCheckupRequests.isNotEmpty) ...[
+                  Builder(
+                    builder: (context) {
+                      final req = appState.pendingCheckupRequests.first;
+                      final bn = appState.isBangla;
+                      return Container(
+                        margin: const EdgeInsets.only(bottom: 14),
+                        padding: const EdgeInsets.all(14),
+                        decoration: BoxDecoration(
+                          color: Colors.amber.shade50,
+                          borderRadius: BorderRadius.circular(18),
+                          border: Border.all(color: Colors.amber.shade300),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                Icon(Icons.fact_check_outlined, color: Colors.amber.shade900, size: 20),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    AppStrings.tr(
+                                      bn,
+                                      'Check-Up: Did ${req.patientName} receive ${req.bloodGroup} blood?',
+                                      'চেকআপ: ${req.patientName} কি ${req.bloodGroup} রক্ত পেয়েছেন?',
+                                    ),
+                                    style: TextStyle(
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.bold,
+                                      color: Colors.amber.shade900,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 10),
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: ElevatedButton(
+                                    style: ElevatedButton.styleFrom(
+                                      backgroundColor: Colors.green.shade700,
+                                      padding: const EdgeInsets.symmetric(vertical: 8),
+                                    ),
+                                    onPressed: () => appState.markRequestAsFulfilled(req.id),
+                                    child: Text(
+                                      AppStrings.tr(bn, 'Yes, Received', 'হ্যাঁ, পেয়েছি'),
+                                      style: const TextStyle(fontSize: 11),
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 6),
+                                Expanded(
+                                  child: OutlinedButton(
+                                    onPressed: () => onSelectTab(2),
+                                    child: Text(
+                                      AppStrings.tr(bn, 'Need More', 'আরও দরকার'),
+                                      style: const TextStyle(fontSize: 11),
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 6),
+                                TextButton(
+                                  onPressed: () => appState.snoozeRequestCheckup(req.id),
+                                  child: Text(
+                                    AppStrings.tr(bn, 'Later', 'পরে'),
+                                    style: const TextStyle(fontSize: 11),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      );
+                    },
+                  ),
+                ],
+
                 // USER MAP VISIBILITY SWITCH (Always Show on Map with Blood Group & Contact Info)
                 _buildShowOnMapVisibilityCard(context, appState),
                 const SizedBox(height: 14),

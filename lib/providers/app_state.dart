@@ -68,6 +68,19 @@ class QrDonorScanResult {
       );
 }
 
+class BackupDonorMatch {
+  final UserModel donor;
+  final double distanceKm;
+
+  const BackupDonorMatch({
+    required this.donor,
+    required this.distanceKm,
+  });
+
+  bool get isRecentlyScreened => donor.isRecentlyScreened;
+  bool get isEligibleNow => donor.isEligibleToDonate;
+}
+
 class AppState extends ChangeNotifier {
   // Theme Mode (Dark Mode support)
   ThemeMode _themeMode = ThemeMode.light;
@@ -159,6 +172,7 @@ class AppState extends ChangeNotifier {
   String? _wearableStatusMessage;
   bool _dailyDonationReminderEnabled = true;
   bool _isBangla = false;
+  bool _isEmergencyGuestMode = false;
 
   WearableVitalsSnapshot? get wearableVitals => _wearableVitals;
   bool get isSyncingWearable => _isSyncingWearable;
@@ -166,6 +180,8 @@ class AppState extends ChangeNotifier {
   String? get wearableStatusMessage => _wearableStatusMessage;
   bool get dailyDonationReminderEnabled => _dailyDonationReminderEnabled;
   bool get isBangla => _isBangla;
+  bool get isEmergencyGuestMode => _isEmergencyGuestMode;
+  bool get isPrivateMode => _currentUser.isPrivateMode;
   bool get isWearableConnected => _wearableVitals != null;
 
   void toggleLanguage() {
@@ -456,9 +472,28 @@ class AppState extends ChangeNotifier {
     _syncUserToFirestore();
   }
 
-  /// Set health quiz status
+  /// Set health quiz status & stamp recent screening date
   void updateHealthQuizStatus(bool passed) {
-    _currentUser = _currentUser.copyWith(isHealthQuizPassed: passed);
+    _currentUser = _currentUser.copyWith(
+      isHealthQuizPassed: passed,
+      lastScreenedAt: passed ? DateTime.now() : _currentUser.lastScreenedAt,
+    );
+    _rebuildDonorsList();
+    notifyListeners();
+    _syncUserToFirestore();
+  }
+
+  /// Private Mode: hide user from public map & donor directory and mask phone number
+  void togglePrivateMode(bool enabled) {
+    if (enabled) {
+      _hidePhoneNumber = true;
+    }
+    _currentUser = _currentUser.copyWith(
+      isPrivateMode: enabled,
+      isAvailable: enabled ? false : _currentUser.isAvailable,
+      broadcastLiveLocation: enabled ? false : _currentUser.broadcastLiveLocation,
+    );
+    _rebuildDonorsList();
     notifyListeners();
     _syncUserToFirestore();
   }
@@ -487,10 +522,10 @@ class AppState extends ChangeNotifier {
     return 12742 * math.asin(math.sqrt(a)); // 2 * R * asin... 12742 km is Earth's diameter
   }
 
-  /// Donors within active radius (and live location broadcasting)
+  /// Donors within active radius (excluding Private Mode & non-broadcasting users)
   List<UserModel> get nearbyDonors {
     return _donors.where((donor) {
-      if (!donor.isDonor || !donor.isAvailable || !donor.broadcastLiveLocation) {
+      if (donor.isPrivateMode || !donor.isDonor || !donor.isAvailable || !donor.broadcastLiveLocation) {
         return false;
       }
       final distance = calculateDistance(_currentLat, _currentLng, donor.latitude, donor.longitude);
@@ -524,9 +559,10 @@ class AppState extends ChangeNotifier {
     return list;
   }
 
-  /// Requests within active radius
+  /// Active (non-expired) requests within radius
   List<BloodRequestModel> get nearbyRequests {
     final list = _requests.where((req) {
+      if (req.isExpired) return false;
       final distance = calculateDistance(_currentLat, _currentLng, req.latitude, req.longitude);
       return distance <= _searchRadiusKm;
     }).toList();
@@ -540,12 +576,111 @@ class AppState extends ChangeNotifier {
     return list;
   }
 
-  /// Active Code Red emergencies within radius
+  /// Expired requests within radius (can be viewed & renewed)
+  List<BloodRequestModel> get expiredNearbyRequests {
+    final list = _requests.where((req) {
+      if (!req.isExpired) return false;
+      final distance = calculateDistance(_currentLat, _currentLng, req.latitude, req.longitude);
+      return distance <= _searchRadiusKm;
+    }).toList();
+    list.sort((a, b) => b.createdAt.compareTo(a.createdAt));
+    return list;
+  }
+
+  /// Active (non-expired) Code Red emergencies within radius
   List<BloodRequestModel> get activeCodeReds {
     return _requests
-        .where((req) => req.isCodeRed && !req.isFullyFulfilled)
+        .where((req) => req.isCodeRed && !req.isFullyFulfilled && !req.isExpired)
         .where((req) => calculateDistance(_currentLat, _currentLng, req.latitude, req.longitude) <= _searchRadiusKm)
         .toList();
+  }
+
+  /// Requests posted by the current user (active + expired + fulfilled)
+  List<BloodRequestModel> get myPostedRequests {
+    final list = _requests
+        .where((req) => req.requesterId == _currentUser.id)
+        .toList();
+    list.sort((a, b) => b.createdAt.compareTo(a.createdAt));
+    return list;
+  }
+
+  /// Mark a posted blood request as fulfilled immediately
+  void markRequestAsFulfilled(String requestId) {
+    final index = _requests.indexWhere((r) => r.id == requestId);
+    if (index == -1) return;
+    final req = _requests[index];
+    final updated = req.copyWith(
+      unitsFulfilled: req.unitsNeeded,
+      isFulfilled: true,
+      transitStage: TransitStage.delivered,
+    );
+    _requests[index] = updated;
+    FirebaseService.saveRequest(updated);
+    notifyListeners();
+  }
+
+  /// Cancel and remove a posted blood request
+  Future<void> cancelBloodRequest(String requestId) async {
+    _requests.removeWhere((r) => r.id == requestId);
+    notifyListeners();
+    try {
+      await FirebaseService.deleteRequest(requestId);
+    } catch (e) {
+      debugPrint('Delete request skipped: $e');
+    }
+  }
+
+  /// Requests posted by the current user that are due for a blood-received check-up
+  List<BloodRequestModel> get pendingCheckupRequests =>
+      myPostedRequests.where((req) => req.needsDeliveryCheckup).toList();
+
+  /// Snooze the delivery check-up prompt when the user is still waiting
+  void snoozeRequestCheckup(String requestId) {
+    final index = _requests.indexWhere((r) => r.id == requestId);
+    if (index == -1) return;
+    final updated = _requests[index].copyWith(lastCheckupAt: DateTime.now());
+    _requests[index] = updated;
+    FirebaseService.saveRequest(updated);
+    notifyListeners();
+  }
+
+  /// Smart backup donor scan: finds compatible, available, non-private donors within [maxRadiusKm]
+  /// prioritized by: Recently Screened ✓ + Eligible Now + Closest Distance
+  List<BackupDonorMatch> scanBackupDonorsForRequest(
+    BloodRequestModel req, {
+    double maxRadiusKm = 25.0,
+  }) {
+    final matches = <BackupDonorMatch>[];
+    for (final donor in _donors) {
+      if (donor.id == _currentUser.id) continue;
+      if (donor.isPrivateMode || !donor.isDonor || !donor.isAvailable) continue;
+      if (!BloodCompatibility.isCompatible(donor.bloodGroup, req.bloodGroup)) continue;
+
+      final dist = calculateDistance(req.latitude, req.longitude, donor.latitude, donor.longitude);
+      if (dist <= maxRadiusKm) {
+        matches.add(BackupDonorMatch(donor: donor, distanceKm: dist));
+      }
+    }
+
+    matches.sort((a, b) {
+      final aScore = (a.isEligibleNow ? 2 : 0) + (a.isRecentlyScreened ? 1 : 0);
+      final bScore = (b.isEligibleNow ? 2 : 0) + (b.isRecentlyScreened ? 1 : 0);
+      if (aScore != bScore) return bScore.compareTo(aScore);
+      return a.distanceKm.compareTo(b.distanceKm);
+    });
+    return matches;
+  }
+
+  /// Renew an expired or expiring request for another 24 hours (or custom duration)
+  void renewBloodRequest(String requestId, {int extendHours = 24}) {
+    final index = _requests.indexWhere((r) => r.id == requestId);
+    if (index == -1) return;
+    final updated = _requests[index].copyWith(
+      expiresAt: DateTime.now().add(Duration(hours: extendHours)),
+    );
+    _requests[index] = updated;
+    FirebaseService.saveRequest(updated);
+    notifyListeners();
   }
 
   /// Pledge a blood unit for a request (Fulfillment tracker)
@@ -761,8 +896,10 @@ class AppState extends ChangeNotifier {
     required String note,
     required String contactPhone,
   }) {
+    final now = DateTime.now();
     final newCodeRed = BloodRequestModel(
-      id: 'code_red_${DateTime.now().millisecondsSinceEpoch}',
+      id: 'code_red_${now.millisecondsSinceEpoch}',
+      requesterId: _currentUser.id,
       patientName: patientName,
       requesterName: _currentUser.name,
       phone: contactPhone.isNotEmpty ? contactPhone : _currentUser.phone,
@@ -775,7 +912,8 @@ class AppState extends ChangeNotifier {
       longitude: _currentLng,
       urgency: RequestUrgency.critical,
       isCodeRed: true,
-      createdAt: DateTime.now(),
+      createdAt: now,
+      expiresAt: now.add(const Duration(hours: 24)),
     );
 
     _requests.insert(0, newCodeRed);
@@ -792,9 +930,13 @@ class AppState extends ChangeNotifier {
     required String note,
     required String contactPhone,
     required RequestUrgency urgency,
+    DateTime? expiresAt,
   }) {
+    final now = DateTime.now();
+    final defaultHours = urgency == RequestUrgency.within24Hours ? 48 : 24;
     final newReq = BloodRequestModel(
-      id: 'req_${DateTime.now().millisecondsSinceEpoch}',
+      id: 'req_${now.millisecondsSinceEpoch}',
+      requesterId: _currentUser.id,
       patientName: patientName,
       requesterName: _currentUser.name,
       phone: contactPhone.isNotEmpty ? contactPhone : _currentUser.phone,
@@ -807,7 +949,8 @@ class AppState extends ChangeNotifier {
       longitude: _currentLng + (math.Random().nextDouble() * 0.02 - 0.01),
       urgency: urgency,
       isCodeRed: false,
-      createdAt: DateTime.now(),
+      createdAt: now,
+      expiresAt: expiresAt ?? now.add(Duration(hours: defaultHours)),
     );
 
     _requests.insert(0, newReq);
@@ -1010,6 +1153,7 @@ class AppState extends ChangeNotifier {
     _wearableStatusMessage = null;
     _wearableNeedsInstall = false;
     _dailyDonationReminderEnabled = true;
+    _isEmergencyGuestMode = false;
     _currentUser = UserModel(
       id: 'guest',
       name: 'Guest User',
@@ -1295,6 +1439,7 @@ class AppState extends ChangeNotifier {
     if (incrementDonationCount) {
       _currentUser = _currentUser.copyWith(
         lastDonationDate: now,
+        lastScreenedAt: now,
         totalDonations: _currentUser.totalDonations + 1,
         livesSaved: _currentUser.livesSaved + 3,
       );
@@ -1836,6 +1981,7 @@ class AppState extends ChangeNotifier {
       _currentUser = _currentUser.copyWith(
         lastDonationDate: now,
         lastDonationType: donationType,
+        lastScreenedAt: now,
         totalDonations: _currentUser.totalDonations + 1,
         livesSaved: _currentUser.livesSaved + 3,
       );
@@ -1872,5 +2018,94 @@ class AppState extends ChangeNotifier {
     final verified = await FirebaseService.reloadAndCheckEmailVerified();
     notifyListeners();
     return verified;
+  }
+
+  /// Emergency One-Time Access (Firebase Anonymous Auth or local emergency fallback)
+  Future<String?> enterEmergencyOneTimeMode() async {
+    _accountRole = AccountRole.user;
+    _isEmergencyGuestMode = true;
+
+    if (FirebaseService.isAvailable) {
+      try {
+        final cred = await FirebaseService.signInAnonymously();
+        final uid = cred.user!.uid;
+        _isFirebaseAuthenticated = true;
+        _currentUser = UserModel(
+          id: uid,
+          name: 'Emergency Guest',
+          email: '',
+          phone: '',
+          bloodGroup: 'O+',
+          role: AccountRole.user,
+          isDonor: false,
+          isAvailable: false,
+          isPrivateMode: true,
+          broadcastLiveLocation: false,
+          latitude: _currentLat,
+          longitude: _currentLng,
+        );
+        await FirebaseService.saveUserProfile(
+          _currentUser,
+          hidePhone: true,
+          dailyDonationReminder: false,
+          language: _isBangla ? 'bn' : 'en',
+        );
+        notifyListeners();
+        return null;
+      } catch (e) {
+        debugPrint('Anonymous Firebase auth unavailable, continuing in local emergency guest mode: $e');
+      }
+    }
+
+    _currentUser = UserModel(
+      id: 'emergency_${DateTime.now().millisecondsSinceEpoch}',
+      name: 'Emergency Guest',
+      email: '',
+      phone: '',
+      bloodGroup: 'O+',
+      role: AccountRole.user,
+      isDonor: false,
+      isAvailable: false,
+      isPrivateMode: true,
+      broadcastLiveLocation: false,
+      latitude: _currentLat,
+      longitude: _currentLng,
+    );
+    notifyListeners();
+    return null;
+  }
+
+  /// Permanently delete the signed-in user's account and Firestore data
+  Future<String?> deleteMyAccount() async {
+    if (FirebaseService.isAvailable && _isFirebaseAuthenticated) {
+      final err = await FirebaseService.deleteCurrentAccount(
+        managedHospitalId: _accountRole == AccountRole.bloodBank ? _managedHospitalId : null,
+      );
+      if (err != null) return err;
+    }
+
+    _isFirebaseAuthenticated = false;
+    _isEmergencyGuestMode = false;
+    _donationsSub?.cancel();
+    _chatsSub?.cancel();
+    _accountRole = AccountRole.user;
+    _donationHistory = [];
+    _chatThreads = [];
+    _hidePhoneNumber = false;
+    _wearableVitals = null;
+    _wearableStatusMessage = null;
+    _wearableNeedsInstall = false;
+    _dailyDonationReminderEnabled = true;
+    _currentUser = UserModel(
+      id: 'guest',
+      name: 'Guest User',
+      email: '',
+      phone: '',
+      bloodGroup: 'O+',
+      latitude: _currentLat,
+      longitude: _currentLng,
+    );
+    notifyListeners();
+    return null;
   }
 }

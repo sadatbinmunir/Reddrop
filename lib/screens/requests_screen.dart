@@ -21,6 +21,184 @@ class RequestsScreen extends StatefulWidget {
 class _RequestsScreenState extends State<RequestsScreen> {
   bool _onlyCompatible = false;
   bool _onlyReadyNow = false;
+  bool _showExpired = false;
+  bool _onlyMine = false;
+
+  void _showBackupDonorScanSheet(
+    BuildContext context,
+    AppState appState,
+    BloodRequestModel req,
+  ) {
+    final bn = appState.isBangla;
+    double scanRadiusKm = 10.0;
+
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Theme.of(context).cardTheme.color,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+      ),
+      builder: (ctx) => StatefulBuilder(
+        builder: (context, setModalState) {
+          final matches = appState.scanBackupDonorsForRequest(
+            req,
+            maxRadiusKm: scanRadiusKm,
+          );
+
+          return Padding(
+            padding: const EdgeInsets.fromLTRB(20, 18, 20, 24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Center(
+                  child: Container(
+                    width: 40,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: Colors.grey.shade300,
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 14),
+                Row(
+                  children: [
+                    const Icon(Icons.radar, color: AppTheme.primaryRed, size: 24),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            AppStrings.tr(
+                              bn,
+                              'Backup Donor Scan (${req.bloodGroup})',
+                              'অতিরিক্ত রক্তদাতা খুঁজুন (${req.bloodGroup})',
+                            ),
+                            style: const TextStyle(fontSize: 17, fontWeight: FontWeight.bold),
+                          ),
+                          Text(
+                            AppStrings.tr(
+                              bn,
+                              'Prioritizing eligible & recently screened donors within ${scanRadiusKm.toInt()} km',
+                              '${scanRadiusKm.toInt()} কি.মি. এর মধ্যে প্রস্তুত ও যাচাইকৃত ডোনার',
+                            ),
+                            style: TextStyle(fontSize: 11, color: Colors.grey.shade600),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                Wrap(
+                  spacing: 8,
+                  children: [10.0, 25.0, 50.0].map((r) {
+                    final sel = scanRadiusKm == r;
+                    return ChoiceChip(
+                      label: Text('${r.toInt()} km'),
+                      selected: sel,
+                      selectedColor: AppTheme.primaryRed,
+                      labelStyle: TextStyle(
+                        color: sel ? Colors.white : AppTheme.charcoal,
+                        fontWeight: FontWeight.bold,
+                        fontSize: 12,
+                      ),
+                      onSelected: (_) => setModalState(() => scanRadiusKm = r),
+                    );
+                  }).toList(),
+                ),
+                const SizedBox(height: 12),
+                if (matches.isEmpty)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 20),
+                    child: Center(
+                      child: Text(
+                        AppStrings.tr(
+                          bn,
+                          'No additional compatible donors found within ${scanRadiusKm.toInt()} km. Try expanding to 50 km or broadcasting Code Red.',
+                          '${scanRadiusKm.toInt()} কি.মি. এর মধ্যে নতুন উপযোগী ডোনার পাওয়া যায়নি। ৫০ কি.মি. বা Code Red চেষ্টা করুন।',
+                        ),
+                        textAlign: TextAlign.center,
+                        style: TextStyle(fontSize: 13, color: Colors.grey.shade600),
+                      ),
+                    ),
+                  )
+                else
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxHeight: 280),
+                    child: ListView.builder(
+                      shrinkWrap: true,
+                      itemCount: matches.length,
+                      itemBuilder: (_, idx) {
+                        final m = matches[idx];
+                        return ListTile(
+                          contentPadding: EdgeInsets.zero,
+                          leading: CircleAvatar(
+                            backgroundColor: AppTheme.primaryLightRed,
+                            child: Text(
+                              m.donor.bloodGroup,
+                              style: const TextStyle(
+                                color: AppTheme.primaryRed,
+                                fontWeight: FontWeight.w900,
+                                fontSize: 12,
+                              ),
+                            ),
+                          ),
+                          title: Row(
+                            children: [
+                              Flexible(
+                                child: Text(
+                                  m.donor.publicDisplayName,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+                                ),
+                              ),
+                              if (m.isRecentlyScreened) ...[
+                                const SizedBox(width: 6),
+                                const Icon(Icons.verified, size: 15, color: Colors.teal),
+                              ],
+                            ],
+                          ),
+                          subtitle: Text(
+                            '${m.distanceKm.toStringAsFixed(1)} km • ${m.isEligibleNow ? AppStrings.tr(bn, "Ready now", "প্রস্তুত") : AppStrings.tr(bn, "Cooldown", "বিরতিতে")}',
+                            style: const TextStyle(fontSize: 11),
+                          ),
+                          trailing: ElevatedButton(
+                            style: ElevatedButton.styleFrom(
+                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                            ),
+                            onPressed: () {
+                              final thread = appState.openOrCreateChatThread(
+                                peerId: m.donor.id,
+                                peerName: m.donor.publicDisplayName,
+                                peerBloodGroup: m.donor.bloodGroup,
+                                peerRoleLabel: 'Backup Donor (${m.donor.bloodGroup})',
+                                peerPhone: m.donor.phone,
+                                requestId: req.id,
+                              );
+                              Navigator.of(ctx).pop();
+                              Navigator.of(this.context).push(
+                                MaterialPageRoute(
+                                  builder: (_) => ChatDetailScreen(threadId: thread.id),
+                                ),
+                              );
+                            },
+                            child: Text(AppStrings.tr(bn, 'Contact', 'যোগাযোগ'), style: const TextStyle(fontSize: 11)),
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+  }
 
   void _callPhone(String phone) async {
     final cleanPhone = phone.replaceAll(RegExp(r'[^0-9+]'), '');
@@ -174,8 +352,12 @@ class _RequestsScreenState extends State<RequestsScreen> {
     final bn = appState.isBangla;
     final userBlood = appState.currentUser.bloodGroup;
     final canDonateByCooldown = appState.currentUser.isEligibleToDonate;
-    final allNearby = appState.nearbyRequests;
-    final requests = allNearby.where((req) {
+    final expiredCount = appState.expiredNearbyRequests.length;
+    final myCount = appState.myPostedRequests.length;
+    final baseList = _onlyMine
+        ? appState.myPostedRequests
+        : (_showExpired ? appState.expiredNearbyRequests : appState.nearbyRequests);
+    final requests = baseList.where((req) {
       if (_onlyCompatible && !BloodCompatibility.isCompatible(userBlood, req.bloodGroup)) {
         return false;
       }
@@ -235,40 +417,151 @@ class _RequestsScreenState extends State<RequestsScreen> {
                 children: [
                   FilterChip(
                     label: Text(AppStrings.tr(bn, 'All Requests', 'সব অনুরোধ')),
-                    selected: !_onlyCompatible && !_onlyReadyNow,
+                    selected: !_onlyCompatible && !_onlyReadyNow && !_showExpired && !_onlyMine,
                     selectedColor: AppTheme.primaryLightRed,
                     checkmarkColor: AppTheme.primaryRed,
                     onSelected: (_) => setState(() {
                       _onlyCompatible = false;
                       _onlyReadyNow = false;
+                      _showExpired = false;
+                      _onlyMine = false;
                     }),
                   ),
                   const SizedBox(width: 8),
                   FilterChip(
                     label: Text(AppStrings.tr(bn, 'Compatible ($userBlood)', 'উপযোগী ($userBlood)')),
-                    selected: _onlyCompatible && !_onlyReadyNow,
+                    selected: _onlyCompatible && !_onlyReadyNow && !_showExpired && !_onlyMine,
                     selectedColor: AppTheme.primaryLightRed,
                     checkmarkColor: AppTheme.primaryRed,
                     onSelected: (val) => setState(() {
                       _onlyCompatible = val;
-                      if (val) _onlyReadyNow = false;
+                      if (val) {
+                        _onlyReadyNow = false;
+                        _showExpired = false;
+                        _onlyMine = false;
+                      }
                     }),
                   ),
                   const SizedBox(width: 8),
                   FilterChip(
                     label: Text(AppStrings.tr(bn, 'Ready & Eligible Now', 'এখনই রক্তদানে প্রস্তুত')),
-                    selected: _onlyReadyNow,
+                    selected: _onlyReadyNow && !_showExpired && !_onlyMine,
                     selectedColor: Colors.green.shade50,
                     checkmarkColor: Colors.green.shade700,
                     onSelected: (val) => setState(() {
                       _onlyReadyNow = val;
-                      if (val) _onlyCompatible = false;
+                      if (val) {
+                        _onlyCompatible = false;
+                        _showExpired = false;
+                        _onlyMine = false;
+                      }
                     }),
                   ),
+                  if (myCount > 0 || _onlyMine) ...[
+                    const SizedBox(width: 8),
+                    FilterChip(
+                      label: Text(
+                        AppStrings.tr(bn, 'My Requests ($myCount)', 'আমার অনুরোধ ($myCount)'),
+                      ),
+                      selected: _onlyMine,
+                      selectedColor: Colors.blue.shade50,
+                      checkmarkColor: Colors.blue.shade700,
+                      onSelected: (val) => setState(() {
+                        _onlyMine = val;
+                        if (val) {
+                          _onlyCompatible = false;
+                          _onlyReadyNow = false;
+                          _showExpired = false;
+                        }
+                      }),
+                    ),
+                  ],
+                  if (expiredCount > 0 || _showExpired) ...[
+                    const SizedBox(width: 8),
+                    FilterChip(
+                      label: Text(
+                        AppStrings.tr(bn, 'Expired ($expiredCount)', 'মেয়াদোত্তীর্ণ ($expiredCount)'),
+                      ),
+                      selected: _showExpired,
+                      selectedColor: Colors.grey.shade200,
+                      onSelected: (val) => setState(() {
+                        _showExpired = val;
+                        if (val) {
+                          _onlyCompatible = false;
+                          _onlyReadyNow = false;
+                          _onlyMine = false;
+                        }
+                      }),
+                    ),
+                  ],
                 ],
               ),
             ),
           ),
+          if (appState.pendingCheckupRequests.isNotEmpty)
+            Builder(
+              builder: (context) {
+                final checkReq = appState.pendingCheckupRequests.first;
+                return Container(
+                  margin: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: Colors.amber.shade50,
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(color: Colors.amber.shade300),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        AppStrings.tr(
+                          bn,
+                          'Did ${checkReq.patientName} receive ${checkReq.bloodGroup} blood?',
+                          '${checkReq.patientName} কি ${checkReq.bloodGroup} রক্ত পেয়েছেন?',
+                        ),
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.bold,
+                          color: Colors.amber.shade900,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Row(
+                        children: [
+                          ElevatedButton(
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: Colors.green.shade700,
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                            ),
+                            onPressed: () => appState.markRequestAsFulfilled(checkReq.id),
+                            child: Text(
+                              AppStrings.tr(bn, 'Yes, Received', 'হ্যাঁ, পেয়েছি'),
+                              style: const TextStyle(fontSize: 11),
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          OutlinedButton(
+                            onPressed: () => _showBackupDonorScanSheet(context, appState, checkReq),
+                            child: Text(
+                              AppStrings.tr(bn, 'Need More Donors', 'আরও ডোনার খুঁজুন'),
+                              style: const TextStyle(fontSize: 11),
+                            ),
+                          ),
+                          const Spacer(),
+                          TextButton(
+                            onPressed: () => appState.snoozeRequestCheckup(checkReq.id),
+                            child: Text(
+                              AppStrings.tr(bn, 'Later', 'পরে'),
+                              style: const TextStyle(fontSize: 11),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                );
+              },
+            ),
           Expanded(
             child: requests.isEmpty
                 ? Center(
@@ -405,6 +698,22 @@ class _RequestsScreenState extends State<RequestsScreen> {
                                 ),
                               ),
                             const Spacer(),
+                            Container(
+                              margin: const EdgeInsets.only(right: 6),
+                              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                              decoration: BoxDecoration(
+                                color: req.isExpired ? Colors.grey.shade200 : Colors.amber.shade50,
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                              child: Text(
+                                req.expiryLabel(isBangla: bn),
+                                style: TextStyle(
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.bold,
+                                  color: req.isExpired ? Colors.grey.shade700 : Colors.amber.shade900,
+                                ),
+                              ),
+                            ),
                             Text(
                               '${dist.toStringAsFixed(1)} km away',
                               style: TextStyle(
@@ -415,6 +724,34 @@ class _RequestsScreenState extends State<RequestsScreen> {
                             ),
                           ],
                         ),
+                        if (req.isExpired) ...[
+                          const SizedBox(height: 8),
+                          Align(
+                            alignment: Alignment.centerRight,
+                            child: OutlinedButton.icon(
+                              onPressed: () {
+                                appState.renewBloodRequest(req.id);
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(
+                                    content: Text(
+                                      AppStrings.tr(
+                                        bn,
+                                        'Request renewed for 24 more hours.',
+                                        'অনুরোধটি আরও ২৪ ঘণ্টার জন্য বাড়ানো হয়েছে।',
+                                      ),
+                                    ),
+                                    backgroundColor: AppTheme.charcoal,
+                                  ),
+                                );
+                              },
+                              icon: const Icon(Icons.refresh, size: 15),
+                              label: Text(
+                                AppStrings.tr(bn, 'Renew +24h', '২৪ ঘণ্টা বাড়ান'),
+                                style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold),
+                              ),
+                            ),
+                          ),
+                        ],
                         const SizedBox(height: 12),
 
                         // Patient & Hospital Info
@@ -659,6 +996,93 @@ class _RequestsScreenState extends State<RequestsScreen> {
                               ),
                           ],
                         ),
+                        if (!isFulfilled && !req.isExpired) ...[
+                          const SizedBox(height: 8),
+                          SizedBox(
+                            width: double.infinity,
+                            child: OutlinedButton.icon(
+                              onPressed: () => _showBackupDonorScanSheet(context, appState, req),
+                              icon: const Icon(Icons.radar, size: 16),
+                              label: Text(
+                                AppStrings.tr(
+                                  bn,
+                                  'Scan More Ready Donors',
+                                  'আরও প্রস্তুত রক্তদাতা খুঁজুন',
+                                ),
+                                style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold),
+                              ),
+                            ),
+                          ),
+                        ],
+                        if (req.requesterId == appState.currentUser.id) ...[
+                          const SizedBox(height: 10),
+                          const Divider(height: 1),
+                          const SizedBox(height: 8),
+                          Row(
+                            children: [
+                              if (!isFulfilled) ...[
+                                Expanded(
+                                  child: OutlinedButton.icon(
+                                    style: OutlinedButton.styleFrom(
+                                      foregroundColor: Colors.green.shade800,
+                                      side: BorderSide(color: Colors.green.shade400),
+                                    ),
+                                    onPressed: () {
+                                      appState.markRequestAsFulfilled(req.id);
+                                      ScaffoldMessenger.of(context).showSnackBar(
+                                        SnackBar(
+                                          content: Text(
+                                            AppStrings.tr(
+                                              bn,
+                                              'Request marked as fulfilled.',
+                                              'অনুরোধটি সম্পন্ন হিসেবে চিহ্নিত হয়েছে।',
+                                            ),
+                                          ),
+                                          backgroundColor: Colors.green.shade800,
+                                        ),
+                                      );
+                                    },
+                                    icon: const Icon(Icons.check_circle_outline, size: 16),
+                                    label: Text(
+                                      AppStrings.tr(bn, 'Mark Fulfilled', 'সম্পন্ন হয়েছে'),
+                                      style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold),
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                              ],
+                              Expanded(
+                                child: OutlinedButton.icon(
+                                  style: OutlinedButton.styleFrom(
+                                    foregroundColor: AppTheme.primaryRed,
+                                    side: const BorderSide(color: AppTheme.primaryRed),
+                                  ),
+                                  onPressed: () async {
+                                    await appState.cancelBloodRequest(req.id);
+                                    if (!context.mounted) return;
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      SnackBar(
+                                        content: Text(
+                                          AppStrings.tr(
+                                            bn,
+                                            'Request cancelled and removed.',
+                                            'অনুরোধটি বাতিল ও অপসারণ করা হয়েছে।',
+                                          ),
+                                        ),
+                                        backgroundColor: AppTheme.charcoal,
+                                      ),
+                                    );
+                                  },
+                                  icon: const Icon(Icons.delete_outline, size: 16),
+                                  label: Text(
+                                    AppStrings.tr(bn, 'Cancel Request', 'বাতিল করুন'),
+                                    style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
                       ],
                     ),
                   ),

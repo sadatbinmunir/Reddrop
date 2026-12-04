@@ -117,6 +117,43 @@ class FirebaseService {
     await _auth.signOut();
   }
 
+  static Future<UserCredential> signInAnonymously() async {
+    return await _auth.signInAnonymously();
+  }
+
+  /// Delete the currently signed-in Firebase account and its Firestore documents.
+  /// Returns null on success, or a user-friendly error message on failure.
+  static Future<String?> deleteCurrentAccount({String? managedHospitalId}) async {
+    if (!isAvailable) return null;
+    final user = _auth.currentUser;
+    if (user == null) return null;
+
+    try {
+      final uid = user.uid;
+      // Delete user's donation subcollection docs first
+      final donationsSnap = await _db.collection('users').doc(uid).collection('donations').get();
+      for (final doc in donationsSnap.docs) {
+        await doc.reference.delete();
+      }
+      // Delete Blood Bank hospital doc if applicable
+      if (managedHospitalId != null && managedHospitalId.isNotEmpty) {
+        try {
+          await _db.collection('hospitals').doc(managedHospitalId).delete();
+        } catch (_) {}
+      }
+      await _db.collection('users').doc(uid).delete();
+      await user.delete();
+      return null;
+    } on FirebaseAuthException catch (e) {
+      if (e.code == 'requires-recent-login') {
+        return 'For security, please sign out and sign back in once before deleting your account.';
+      }
+      return mapAuthError(e);
+    } catch (e) {
+      return 'Account deletion failed: $e';
+    }
+  }
+
   // ===========================================================================
   // USERS / DONORS COLLECTION
   // ===========================================================================
@@ -141,6 +178,8 @@ class FirebaseService {
       'isAvailable': user.isAvailable,
       'lastDonationDate': user.lastDonationDate?.millisecondsSinceEpoch,
       'lastDonationType': user.lastDonationType.storageKey,
+      'lastScreenedAt': user.lastScreenedAt?.millisecondsSinceEpoch,
+      'isPrivateMode': user.isPrivateMode,
       'latitude': user.latitude,
       'longitude': user.longitude,
       'broadcastLiveLocation': user.broadcastLiveLocation,
@@ -179,6 +218,7 @@ class FirebaseService {
     }).toList();
 
     final lastDonationMs = data['lastDonationDate'] as int?;
+    final lastScreenedMs = data['lastScreenedAt'] as int?;
 
     return UserModel(
       id: (data['id'] ?? docId).toString(),
@@ -193,6 +233,10 @@ class FirebaseService {
           ? DateTime.fromMillisecondsSinceEpoch(lastDonationMs)
           : null,
       lastDonationType: DonationTypeInfo.fromStorageKey(data['lastDonationType'] as String?),
+      lastScreenedAt: lastScreenedMs != null
+          ? DateTime.fromMillisecondsSinceEpoch(lastScreenedMs)
+          : null,
+      isPrivateMode: data['isPrivateMode'] as bool? ?? false,
       latitude: (data['latitude'] as num?)?.toDouble() ?? 23.8103,
       longitude: (data['longitude'] as num?)?.toDouble() ?? 90.4125,
       broadcastLiveLocation: data['broadcastLiveLocation'] as bool? ?? false,
@@ -301,6 +345,7 @@ class FirebaseService {
   static Map<String, dynamic> requestToMap(BloodRequestModel r) {
     return {
       'id': r.id,
+      'requesterId': r.requesterId,
       'patientName': r.patientName,
       'requesterName': r.requesterName,
       'phone': r.phone,
@@ -314,6 +359,8 @@ class FirebaseService {
       'urgency': r.urgency.name,
       'isCodeRed': r.isCodeRed,
       'createdAt': r.createdAt.millisecondsSinceEpoch,
+      'expiresAt': r.effectiveExpiresAt.millisecondsSinceEpoch,
+      'lastCheckupAt': r.lastCheckupAt?.millisecondsSinceEpoch,
       'isFulfilled': r.isFulfilled,
       'transitStage': r.transitStage.name,
       'estimatedTransitMinutes': r.estimatedTransitMinutes,
@@ -334,9 +381,12 @@ class FirebaseService {
     );
 
     final createdMs = (data['createdAt'] as num?)?.toInt();
+    final expiresMs = (data['expiresAt'] as num?)?.toInt();
+    final checkupMs = (data['lastCheckupAt'] as num?)?.toInt();
 
     return BloodRequestModel(
       id: (data['id'] ?? docId).toString(),
+      requesterId: (data['requesterId'] ?? '').toString(),
       patientName: (data['patientName'] ?? 'Emergency Patient').toString(),
       requesterName: (data['requesterName'] ?? 'Hospital Staff').toString(),
       phone: (data['phone'] ?? '').toString(),
@@ -350,6 +400,8 @@ class FirebaseService {
       urgency: urgency,
       isCodeRed: data['isCodeRed'] as bool? ?? false,
       createdAt: createdMs != null ? DateTime.fromMillisecondsSinceEpoch(createdMs) : DateTime.now(),
+      expiresAt: expiresMs != null ? DateTime.fromMillisecondsSinceEpoch(expiresMs) : null,
+      lastCheckupAt: checkupMs != null ? DateTime.fromMillisecondsSinceEpoch(checkupMs) : null,
       isFulfilled: data['isFulfilled'] as bool? ?? false,
       transitStage: stage,
       estimatedTransitMinutes: (data['estimatedTransitMinutes'] as num?)?.toInt() ?? 18,
@@ -359,6 +411,11 @@ class FirebaseService {
   static Future<void> saveRequest(BloodRequestModel req) async {
     if (!isAvailable) return;
     await _db.collection('requests').doc(req.id).set(requestToMap(req), SetOptions(merge: true));
+  }
+
+  static Future<void> deleteRequest(String requestId) async {
+    if (!isAvailable) return;
+    await _db.collection('requests').doc(requestId).delete();
   }
 
   static Stream<List<BloodRequestModel>> requestsStream() {

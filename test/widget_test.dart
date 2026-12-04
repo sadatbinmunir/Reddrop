@@ -511,4 +511,168 @@ void main() {
     expect(find.text('ইন-অ্যাপ জরুরি চ্যাট'), findsOneWidget);
     expect(find.text('আমার ফোন নম্বর গোপন রাখুন'), findsOneWidget);
   });
+
+  testWidgets('Stale blood requests auto-expire and can be renewed for 24h', (WidgetTester tester) async {
+    final appState = AppState();
+
+    appState.createBloodRequest(
+      patientName: 'Active Patient',
+      bloodGroup: 'O+',
+      unitsNeeded: 1,
+      hospitalName: 'Dhaka Medical',
+      note: 'Active',
+      contactPhone: '+880 1711-111111',
+      urgency: RequestUrgency.immediate,
+    );
+
+    appState.createBloodRequest(
+      patientName: 'Stale Patient',
+      bloodGroup: 'A+',
+      unitsNeeded: 1,
+      hospitalName: 'City Clinic',
+      note: 'Old',
+      contactPhone: '+880 1711-222222',
+      urgency: RequestUrgency.immediate,
+      expiresAt: DateTime.now().subtract(const Duration(hours: 2)),
+    );
+
+    expect(appState.nearbyRequests.length, 1);
+    expect(appState.nearbyRequests.first.patientName, 'Active Patient');
+    expect(appState.expiredNearbyRequests.length, 1);
+    expect(appState.expiredNearbyRequests.first.patientName, 'Stale Patient');
+
+    await tester.pumpWidget(
+      MultiProvider(
+        providers: [ChangeNotifierProvider.value(value: appState)],
+        child: const MaterialApp(home: RequestsScreen()),
+      ),
+    );
+
+    expect(find.text('Expired (1)'), findsOneWidget);
+    await tester.ensureVisible(find.text('Expired (1)'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Expired (1)'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Renew +24h'), findsOneWidget);
+    await tester.tap(find.text('Renew +24h'));
+    await tester.pumpAndSettle();
+
+    expect(appState.nearbyRequests.length, 2);
+    expect(appState.expiredNearbyRequests, isEmpty);
+  });
+
+  testWidgets('Owner can mark posted request as fulfilled or cancel it', (WidgetTester tester) async {
+    final appState = AppState();
+    appState.createBloodRequest(
+      patientName: 'Owner Patient',
+      bloodGroup: 'B+',
+      unitsNeeded: 2,
+      hospitalName: 'Square Hospital',
+      note: 'My own post',
+      contactPhone: '+880 1711-000999',
+      urgency: RequestUrgency.immediate,
+    );
+
+    expect(appState.myPostedRequests.length, 1);
+
+    await tester.pumpWidget(
+      MultiProvider(
+        providers: [ChangeNotifierProvider.value(value: appState)],
+        child: const MaterialApp(home: RequestsScreen()),
+      ),
+    );
+
+    expect(find.text('My Requests (1)'), findsOneWidget);
+    expect(find.text('Mark Fulfilled'), findsOneWidget);
+    expect(find.text('Cancel Request'), findsOneWidget);
+
+    await tester.ensureVisible(find.text('Mark Fulfilled'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Mark Fulfilled'));
+    await tester.pumpAndSettle();
+
+    expect(appState.myPostedRequests.first.isFullyFulfilled, isTrue);
+
+    await tester.ensureVisible(find.text('Cancel Request'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Cancel Request'));
+    await tester.pumpAndSettle();
+
+    expect(appState.myPostedRequests, isEmpty);
+    expect(appState.nearbyRequests, isEmpty);
+  });
+
+  testWidgets('Private Mode, Recently Screened badge, Account Delete, and Emergency Guest work cleanly', (WidgetTester tester) async {
+    final appState = AppState();
+
+    // Emergency One-Time Mode on AuthScreen
+    await tester.pumpWidget(
+      MultiProvider(
+        providers: [ChangeNotifierProvider.value(value: appState)],
+        child: const MaterialApp(home: AuthScreen()),
+      ),
+    );
+    expect(find.text('Emergency One-Time Access (No Signup)'), findsOneWidget);
+    await appState.enterEmergencyOneTimeMode();
+    expect(appState.isEmergencyGuestMode, isTrue);
+    expect(appState.isPrivateMode, isTrue);
+
+    // Toggle Private Mode off -> become donor + pass quiz -> Recently Screened ✓
+    appState.togglePrivateMode(false);
+    appState.toggleDonorMode(true);
+    appState.toggleDonorAvailability(true);
+    appState.toggleLiveLocationBroadcast(true);
+    appState.updateHealthQuizStatus(true);
+    expect(appState.currentUser.isRecentlyScreened, isTrue);
+    expect(appState.isPrivateMode, isFalse);
+    expect(appState.currentUser.isAvailable, isTrue);
+
+    // Enable Private Mode -> hides donor availability, GPS broadcast & masks phone
+    appState.togglePrivateMode(true);
+    expect(appState.isPrivateMode, isTrue);
+    expect(appState.currentUser.isAvailable, isFalse);
+    expect(appState.currentUser.broadcastLiveLocation, isFalse);
+    expect(appState.hidePhoneNumber, isTrue);
+    expect(appState.currentUser.publicDisplayName, 'Private Donor');
+
+    await tester.pumpWidget(
+      MultiProvider(
+        providers: [ChangeNotifierProvider.value(value: appState)],
+        child: const MaterialApp(home: ProfileScreen()),
+      ),
+    );
+    expect(find.text('Private Mode'), findsOneWidget);
+    expect(find.text('Delete Account'), findsOneWidget);
+    expect(find.text('Recently Screened ✓'), findsOneWidget);
+
+    await appState.deleteMyAccount();
+    expect(appState.currentUser.id, 'guest');
+    expect(appState.isEmergencyGuestMode, isFalse);
+  });
+
+  test('Delivery check-up prompt and backup donor scan prioritize ready donors', () {
+    final appState = AppState();
+    appState.createBloodRequest(
+      patientName: 'Checkup Patient',
+      bloodGroup: 'O+',
+      unitsNeeded: 1,
+      hospitalName: 'Apollo Dhaka',
+      note: 'Need blood',
+      contactPhone: '+880 1711-000111',
+      urgency: RequestUrgency.immediate,
+    );
+
+    // Newly created request does not immediately nag
+    expect(appState.pendingCheckupRequests, isEmpty);
+
+    // Snoozing updates lastCheckupAt cleanly
+    final req = appState.myPostedRequests.first;
+    appState.snoozeRequestCheckup(req.id);
+    expect(appState.myPostedRequests.first.lastCheckupAt, isNotNull);
+
+    // Backup donor scan runs cleanly without throwing
+    final matches = appState.scanBackupDonorsForRequest(req, maxRadiusKm: 25);
+    expect(matches, isEmpty);
+  });
 }

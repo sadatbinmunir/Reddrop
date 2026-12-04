@@ -160,16 +160,39 @@ class _MapScreenState extends State<MapScreen> with SingleTickerProviderStateMix
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          donor.name,
+                          donor.publicDisplayName,
                           style: const TextStyle(
                             fontSize: 19,
                             fontWeight: FontWeight.bold,
                           ),
                         ),
                         const SizedBox(height: 2),
-                        Text(
-                          'ID: ${donor.donorId}',
-                          style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
+                        Row(
+                          children: [
+                            Text(
+                              'ID: ${donor.donorId}',
+                              style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
+                            ),
+                            if (donor.isRecentlyScreened) ...[
+                              const SizedBox(width: 8),
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                decoration: BoxDecoration(
+                                  color: Colors.teal.shade50,
+                                  borderRadius: BorderRadius.circular(6),
+                                  border: Border.all(color: Colors.teal.shade300),
+                                ),
+                                child: Text(
+                                  'Recently Screened ✓',
+                                  style: TextStyle(
+                                    fontSize: 10,
+                                    fontWeight: FontWeight.bold,
+                                    color: Colors.teal.shade800,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ],
                         ),
                         const SizedBox(height: 4),
                         Row(

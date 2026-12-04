@@ -12,6 +12,7 @@ import '../models/donor_badge_model.dart';
 import '../models/emergency_contact_model.dart';
 import '../models/user_model.dart';
 import '../models/wearable_health_model.dart';
+import 'auth_screen.dart';
 import 'compatibility_calculator_screen.dart';
 import 'recovery_care_screen.dart';
 
@@ -788,6 +789,7 @@ class ProfileScreen extends StatelessWidget {
       'phone': user.phone,
       'isEligible': user.isEligibleToDonate,
       'healthCleared': user.isHealthQuizPassed,
+      'recentlyScreened': user.isRecentlyScreened,
       'donationType': user.lastDonationType.label,
       'readinessHeadline': report.headline,
       'wearableSummary': wearableSummary,
@@ -1016,7 +1018,11 @@ class ProfileScreen extends StatelessWidget {
                                   ),
                                   const SizedBox(width: 4),
                                   Text(
-                                    user.isHealthQuizPassed ? 'Verified Eligible' : 'Check Required',
+                                    user.isRecentlyScreened
+                                        ? AppStrings.tr(appState.isBangla, 'Recently Screened ✓', 'সম্প্রতি যাচাইকৃত ✓')
+                                        : (user.isHealthQuizPassed
+                                            ? AppStrings.tr(appState.isBangla, 'Verified Eligible', 'যোগ্য ডোনার')
+                                            : AppStrings.tr(appState.isBangla, 'Check Required', 'যাচাই প্রয়োজন')),
                                     style: const TextStyle(
                                       color: Colors.white,
                                       fontSize: 10,
@@ -1866,6 +1872,39 @@ class ProfileScreen extends StatelessWidget {
                 onChanged: (val) => appState.setLanguage(val),
               ),
             ),
+            const SizedBox(height: 14),
+
+            // 7A-2. PRIVATE MODE (INCOGNITO)
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
+              decoration: BoxDecoration(
+                color: Theme.of(context).cardTheme.color,
+                borderRadius: BorderRadius.circular(22),
+                border: Border.all(
+                  color: appState.isPrivateMode ? Colors.indigo.shade300 : Colors.grey.shade300,
+                ),
+              ),
+              child: SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                secondary: Icon(
+                  Icons.visibility_off_outlined,
+                  color: appState.isPrivateMode ? Colors.indigo : AppTheme.primaryRed,
+                ),
+                title: Text(
+                  AppStrings.tr(appState.isBangla, 'Private Mode', 'প্রাইভেট মোড'),
+                  style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+                ),
+                subtitle: Text(
+                  appState.isBangla
+                      ? 'মানচিত্র ও ডোনার তালিকা থেকে আপনার প্রোফাইল ও নম্বর গোপন রাখুন'
+                      : 'Hide your profile from the public map & donor directory and mask your phone',
+                  style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
+                ),
+                value: appState.isPrivateMode,
+                activeThumbColor: Colors.indigo,
+                onChanged: (val) => appState.togglePrivateMode(val),
+              ),
+            ),
             const SizedBox(height: 20),
 
             // 7B. DUAL-MODE TOGGLE SWITCH CARD
@@ -1881,8 +1920,10 @@ class ProfileScreen extends StatelessWidget {
                   width: user.isDonor ? 2 : 1,
                 ),
               ),
-              child: Column(
-                children: [
+              child: Material(
+                color: Colors.transparent,
+                child: Column(
+                  children: [
                   SwitchListTile(
                     contentPadding: EdgeInsets.zero,
                     title: Text(
@@ -1934,6 +1975,7 @@ class ProfileScreen extends StatelessWidget {
                     ),
                   ],
                 ],
+                ),
               ),
             ),
             const SizedBox(height: 20),
@@ -1978,6 +2020,96 @@ class ProfileScreen extends StatelessWidget {
                         },
                       );
                     }).toList(),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 20),
+
+            // 9. ACCOUNT DELETION (PRIVACY & PLAY COMPLIANCE)
+            Container(
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                color: Colors.red.shade50,
+                borderRadius: BorderRadius.circular(20),
+                border: Border.all(color: Colors.red.shade200),
+              ),
+              child: Row(
+                children: [
+                  const Icon(Icons.delete_forever_outlined, color: AppTheme.primaryRed, size: 24),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          AppStrings.tr(appState.isBangla, 'Delete Account', 'অ্যাকাউন্ট মুছে ফেলুন'),
+                          style: const TextStyle(
+                            fontWeight: FontWeight.bold,
+                            fontSize: 14,
+                            color: AppTheme.primaryRed,
+                          ),
+                        ),
+                        Text(
+                          AppStrings.tr(
+                            appState.isBangla,
+                            'Permanently remove your profile and saved health data',
+                            'আপনার প্রোফাইল ও সংরক্ষিত স্বাস্থ্য তথ্য স্থায়ীভাবে মুছুন',
+                          ),
+                          style: TextStyle(fontSize: 11, color: Colors.red.shade900),
+                        ),
+                      ],
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: () async {
+                      final confirmed = await showDialog<bool>(
+                        context: context,
+                        builder: (ctx) => AlertDialog(
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+                          title: Text(
+                            AppStrings.tr(appState.isBangla, 'Delete My Account?', 'অ্যাকাউন্ট মুছবেন?'),
+                            style: const TextStyle(fontWeight: FontWeight.bold),
+                          ),
+                          content: Text(
+                            AppStrings.tr(
+                              appState.isBangla,
+                              'This permanently removes your RedDrop profile, donation records, and wearable snapshot. This cannot be undone.',
+                              'এটি আপনার RedDrop প্রোফাইল, রক্তদানের ইতিহাস ও স্বাস্থ্য তথ্য স্থায়ীভাবে মুছে ফেলবে।',
+                            ),
+                            style: const TextStyle(fontSize: 13),
+                          ),
+                          actions: [
+                            TextButton(
+                              onPressed: () => Navigator.of(ctx).pop(false),
+                              child: Text(AppStrings.tr(appState.isBangla, 'Cancel', 'বাতিল')),
+                            ),
+                            ElevatedButton(
+                              style: ElevatedButton.styleFrom(backgroundColor: AppTheme.primaryRed),
+                              onPressed: () => Navigator.of(ctx).pop(true),
+                              child: Text(AppStrings.tr(appState.isBangla, 'Delete', 'মুছুন')),
+                            ),
+                          ],
+                        ),
+                      );
+                      if (confirmed != true || !context.mounted) return;
+                      final err = await appState.deleteMyAccount();
+                      if (!context.mounted) return;
+                      if (err != null) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(content: Text(err), backgroundColor: AppTheme.primaryRed),
+                        );
+                        return;
+                      }
+                      Navigator.of(context).pushAndRemoveUntil(
+                        MaterialPageRoute(builder: (_) => const AuthScreen()),
+                        (route) => false,
+                      );
+                    },
+                    child: Text(
+                      AppStrings.tr(appState.isBangla, 'Delete', 'মুছুন'),
+                      style: const TextStyle(color: AppTheme.primaryRed, fontWeight: FontWeight.bold),
+                    ),
                   ),
                 ],
               ),

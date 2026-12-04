@@ -49,11 +49,11 @@ service cloud.firestore {
         && request.resource.data.isVerified == false;
       allow update: if ownsHospital(hospitalId)
         && request.resource.data.isVerified == resource.data.isVerified;
-      allow delete: if false;
+      allow delete: if ownsHospital(hospitalId);
     }
 
     // Emergency Blood Requests & Pledges
-    match /blood_requests/{requestId} {
+    match /requests/{requestId} {
       allow read: if isSignedIn();
       allow create: if isSignedIn();
       allow update: if isSignedIn();

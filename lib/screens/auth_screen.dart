@@ -202,6 +202,17 @@ class _AuthScreenState extends State<AuthScreen> {
     );
   }
 
+  Future<void> _enterEmergencyOneTimeAccess() async {
+    setState(() => _isSubmitting = true);
+    final appState = Provider.of<AppState>(context, listen: false);
+    await appState.enterEmergencyOneTimeMode();
+    if (!mounted) return;
+    setState(() => _isSubmitting = false);
+    Navigator.of(context).pushReplacement(
+      MaterialPageRoute(builder: (_) => const MainNavigationScreen()),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final appState = Provider.of<AppState>(context);
@@ -610,7 +621,29 @@ class _AuthScreenState extends State<AuthScreen> {
                 ),
               ),
 
-              const SizedBox(height: 20),
+              const SizedBox(height: 16),
+              SizedBox(
+                width: double.infinity,
+                height: 48,
+                child: OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: AppTheme.codeRedEmergency,
+                    side: const BorderSide(color: AppTheme.codeRedEmergency, width: 1.5),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                  ),
+                  onPressed: _isSubmitting ? null : _enterEmergencyOneTimeAccess,
+                  icon: const Icon(Icons.emergency_outlined, size: 20),
+                  label: Text(
+                    AppStrings.tr(
+                      bn,
+                      'Emergency One-Time Access (No Signup)',
+                      'জরুরি এককালীন প্রবেশ (নিবন্ধন ছাড়া)',
+                    ),
+                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 14),
               // Fast Dual Demo Buttons
               Row(
                 mainAxisAlignment: MainAxisAlignment.center,

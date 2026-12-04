@@ -70,6 +70,8 @@ class UserModel {
   final bool isAvailable;
   final DateTime? lastDonationDate;
   final DonationType lastDonationType;
+  final DateTime? lastScreenedAt;
+  final bool isPrivateMode;
   final double latitude;
   final double longitude;
   final bool broadcastLiveLocation;
@@ -89,6 +91,8 @@ class UserModel {
     this.isAvailable = true,
     this.lastDonationDate,
     this.lastDonationType = DonationType.wholeBlood,
+    this.lastScreenedAt,
+    this.isPrivateMode = false,
     required this.latitude,
     required this.longitude,
     this.broadcastLiveLocation = true,
@@ -102,6 +106,14 @@ class UserModel {
     final cleaned = id.replaceAll('user_', '').toUpperCase();
     final shortId = cleaned.length > 6 ? cleaned.substring(0, 6) : cleaned;
     return 'RD-$shortId';
+  }
+
+  String get publicDisplayName => isPrivateMode ? 'Private Donor' : name;
+
+  /// Recently screened badge: passed safety quiz & screened within the last 90 days
+  bool get isRecentlyScreened {
+    if (!isHealthQuizPassed || lastScreenedAt == null) return false;
+    return DateTime.now().difference(lastScreenedAt!).inDays <= 90;
   }
 
   int get requiredCooldownDays => lastDonationType.cooldownDays;
@@ -131,6 +143,8 @@ class UserModel {
     DateTime? lastDonationDate,
     bool clearLastDonationDate = false,
     DonationType? lastDonationType,
+    DateTime? lastScreenedAt,
+    bool? isPrivateMode,
     double? latitude,
     double? longitude,
     bool? broadcastLiveLocation,
@@ -152,6 +166,8 @@ class UserModel {
           ? null
           : (lastDonationDate ?? this.lastDonationDate),
       lastDonationType: lastDonationType ?? this.lastDonationType,
+      lastScreenedAt: lastScreenedAt ?? this.lastScreenedAt,
+      isPrivateMode: isPrivateMode ?? this.isPrivateMode,
       latitude: latitude ?? this.latitude,
       longitude: longitude ?? this.longitude,
       broadcastLiveLocation: broadcastLiveLocation ?? this.broadcastLiveLocation,
